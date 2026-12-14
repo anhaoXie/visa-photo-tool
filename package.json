@@ -23,7 +23,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test lib/cropMath.test.ts"
+    "test": "node --test lib/cropMath.test.ts lib/objectUrls.test.ts"
   },
   "dependencies": {
     "@imgly/background-removal": "^1.7.0",

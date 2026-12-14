@@ -1,8 +1,9 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { removeBackground } from "@imgly/background-removal";
 import { baseScaleFor, clampOffset, cropSourceRect } from "../lib/cropMath";
+import { ObjectUrlRegistry } from "../lib/objectUrls";
 
 const SPECS = [
   // oval: 椭圆参考线 = 官方头部要求。top/h 占框高比例，w 占框宽比例
@@ -25,6 +26,10 @@ export default function Home() {
   const imgRef = useRef<HTMLImageElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const drag = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null);
+  // 上传照片的 object URL：换一张时释放上一张，卸载时释放最后一张。
+  const photoUrls = useRef<ObjectUrlRegistry | null>(null);
+  const photoUrlRegistry = () => (photoUrls.current ??= new ObjectUrlRegistry());
+  useEffect(() => () => photoUrls.current?.release(), []);
 
   // 屏幕上的裁剪框：宽320px，高按规格比例算
   const frameW = 320;
@@ -34,7 +39,7 @@ export default function Home() {
   function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    setImgSrc(URL.createObjectURL(file));
+    setImgSrc(photoUrlRegistry().set(file));
   }
 
   // 照片加载完：记住原始尺寸，算一个"刚好铺满框"的缩放
@@ -111,16 +116,21 @@ export default function Home() {
           },
         });
         const cutImg = new Image();
-        cutImg.src = URL.createObjectURL(cutBlob);
-        await cutImg.decode();
-        const out = document.createElement("canvas");
-        out.width = spec.w;
-        out.height = spec.h;
-        const octx = out.getContext("2d")!;
-        octx.fillStyle = "#ffffff";
-        octx.fillRect(0, 0, spec.w, spec.h);
-        octx.drawImage(cutImg, 0, 0, spec.w, spec.h);
-        out.toBlob((blob) => blob && download(blob), "image/jpeg", 0.95);
+        const cutUrl = URL.createObjectURL(cutBlob);
+        try {
+          cutImg.src = cutUrl;
+          await cutImg.decode();
+          const out = document.createElement("canvas");
+          out.width = spec.w;
+          out.height = spec.h;
+          const octx = out.getContext("2d")!;
+          octx.fillStyle = "#ffffff";
+          octx.fillRect(0, 0, spec.w, spec.h);
+          octx.drawImage(cutImg, 0, 0, spec.w, spec.h);
+          out.toBlob((blob) => blob && download(blob), "image/jpeg", 0.95);
+        } finally {
+          URL.revokeObjectURL(cutUrl);
+        }
       }
     } catch (err) {
       setProgress("Background removal failed: " + String(err));
@@ -130,9 +140,12 @@ export default function Home() {
 
   function download(blob: Blob) {
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(blob);
+    a.href = url;
     a.download = `visa-photo-${spec.id}.jpg`;
     a.click();
+    // 等浏览器真正开始下载再释放；立刻 revoke 在部分浏览器会得到空文件。
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   return (
