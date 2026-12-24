@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { removeBackground } from "@imgly/background-removal";
 import { baseScaleFor, clampOffset, cropSourceRect } from "../lib/cropMath";
 import { ObjectUrlRegistry } from "../lib/objectUrls";
+import { canExport } from "../lib/exportGate";
 
 const SPECS = [
   // oval: 椭圆参考线 = 官方头部要求。top/h 占框高比例，w 占框宽比例
@@ -21,6 +22,7 @@ export default function Home() {
   const [offset, setOffset] = useState({ x: 0, y: 0 });    // 拖动的位移
   const [removeBg, setRemoveBg] = useState(false);  // 是否AI去背景
   const [busy, setBusy] = useState(false);          // 正在处理（防连点）
+  const [imgReady, setImgReady] = useState(false);  // 新选的照片解码完成前不允许导出
   const [progress, setProgress] = useState("");     // 进度提示
 
   const imgRef = useRef<HTMLImageElement>(null);
@@ -40,6 +42,9 @@ export default function Home() {
     const file = e.target.files?.[0];
     if (!file) return;
     setImgSrc(photoUrlRegistry().set(file));
+    // imgSrc 换了，但新图的 onLoad 还没来：此刻导出会画到上一张照片。
+    setImgReady(false);
+    setProgress("");
   }
 
   // 照片加载完：记住原始尺寸，算一个"刚好铺满框"的缩放
@@ -51,6 +56,7 @@ export default function Home() {
     setBaseScale(bs);
     setScale(bs);
     setOffset({ x: 0, y: 0 });
+    setImgReady(true);
   }
 
   // 换规格：框变形状，重新铺满
@@ -88,10 +94,11 @@ export default function Home() {
       // 核心：裁剪 →（可选）AI去背景贴白底 → 下载
   async function onCrop() {
     const img = imgRef.current;
-    if (!img || busy) return;
+    if (!img || !canExport({ hasPhoto: !!imgSrc, ready: imgReady, busy }) || !img.complete || !img.naturalWidth) return;
     setBusy(true);
     setProgress("");
 
+    try {
     // 第一步：裁剪（坐标换算和原来一样）
     const cropCanvas = document.createElement("canvas");
     cropCanvas.width = spec.w;
@@ -135,7 +142,11 @@ export default function Home() {
     } catch (err) {
       setProgress("Background removal failed: " + String(err));
     }
-    setBusy(false);
+    } finally {
+      // 旧代码把 setBusy(false) 放在 try 之外：取 canvas 上下文 / drawImage
+      // 抛错时它永远执行不到，按钮就一直卡在「Processing…」且被禁用。
+      setBusy(false);
+    }
   }
 
   function download(blob: Blob) {
@@ -242,7 +253,7 @@ export default function Home() {
 
       <button
         onClick={onCrop}
-        disabled={!imgSrc || busy}
+        disabled={!canExport({ hasPhoto: !!imgSrc, ready: imgReady, busy })}
         className="mt-4 rounded-lg bg-black px-8 py-3 font-medium text-white disabled:opacity-30"
       >
         {busy ? "Processing..." : "Crop & Download"}
